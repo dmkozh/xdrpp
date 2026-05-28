@@ -245,6 +245,36 @@ xdr_argpack_archive(Archive &ar, T &&t, Args &&...args)
   xdr_argpack_archive(ar, std::forward<Args>(args)...);
 }
 
+template<typename...Args> inline std::size_t
+xdr_argpack_archive_size(const Args &...args)
+{
+  return xdr_argpack_size(args...);
+}
+
+template<typename...Args> inline void
+xdr_to_msg(msg_ptr &m, const Args &...args)
+{
+  auto const size = xdr_argpack_archive_size(args...);
+  if (!m || m->size() < size)
+    m = message_t::alloc(size);
+  else if (m->size() != size)
+    m->shrink(size);
+
+  xdr_put p(m);
+  xdr_argpack_archive(p, args...);
+  assert(p.p_ == p.e_);
+}
+
+template<uint32_t N, typename...Args> inline void
+xdr_to_opaque(opaque_vec<N> &m, const Args &...args)
+{
+  auto const size = xdr_argpack_archive_size(args...);
+  m.resize(size32(size));
+  xdr_put p(m.data(), m.data() + m.size());
+  xdr_argpack_archive(p, args...);
+  assert(p.p_ == p.e_);
+}
+
 //! Marshal one or a series of XDR types into a newly allocated buffer
 //! referenced xdr::msg_ptr.  If more than one argument is given, each
 //! XDR value is marshaled in turn.  (In particular, this allows one
@@ -252,10 +282,8 @@ xdr_argpack_archive(Archive &ar, T &&t, Args &&...args)
 template<typename...Args> msg_ptr
 xdr_to_msg(const Args &...args)
 {
-  msg_ptr m (message_t::alloc(xdr_argpack_size(args...)));
-  xdr_put p (m);
-  xdr_argpack_archive(p, args...);
-  assert(p.p_ == p.e_);
+  msg_ptr m;
+  xdr_to_msg(m, args...);
   return m;
 }
 
@@ -264,10 +292,8 @@ xdr_to_msg(const Args &...args)
 template<typename...Args> opaque_vec<>
 xdr_to_opaque(const Args &...args)
 {
-  opaque_vec<> m (opaque_vec<>::size_type {xdr_argpack_size(args...)});
-  xdr_put p (m.data(), m.data()+m.size());
-  xdr_argpack_archive(p, args...);
-  assert(p.p_ == p.e_);
+  opaque_vec<> m;
+  xdr_to_opaque(m, args...);
   return m;
 }
 

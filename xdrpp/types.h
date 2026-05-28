@@ -342,7 +342,32 @@ template<> struct xdr_traits<bool>
 //! in 32 bits when rounded up to a multiple of four.)
 static Constexpr const uint32_t XDR_MAX_LEN = 0xfffffffc;
 
+template<typename T, uint32_t N> struct xvector;
+template<typename T> struct pointer;
+
 namespace detail {
+template<typename T> inline void
+prepare_container_load(T &t, uint32_t n)
+{
+  if (t.size() > n)
+    t.resize(n);
+}
+
+template<typename T, uint32_t N> inline void
+prepare_container_load(xvector<T, N> &t, uint32_t n);
+
+template<typename T> inline void
+prepare_container_load(pointer<T> &t, uint32_t n);
+
+template<typename T> inline typename T::value_type &
+load_container_element(T &t, uint32_t i)
+{
+  return t.extend_at(i);
+}
+
+template<typename T, uint32_t N> inline T &
+load_container_element(xvector<T, N> &t, uint32_t i);
+
 //! Convenience supertype for traits of the three container types
 //! (xarray, xvectors, and pointer).
 template<typename T, bool variable,
@@ -365,13 +390,12 @@ struct xdr_container_base : xdr_traits_base {
     if (variable) {
       archive(a, n);
       t.check_size(n);
-      if (t.size() > n)
-	t.resize(n);
+      prepare_container_load(t, n);
     }
     else
       n = size32(t.size());
     for (uint32_t i = 0; i < n; ++i)
-      archive(a, t.extend_at(i));
+      archive(a, load_container_element(t, i));
   }
   static std::size_t serial_size(const T &t) {
     std::size_t s = variable ? 4 : 0;
@@ -488,6 +512,18 @@ struct xvector : std::vector<T> {
 };
 
 namespace detail {
+template<typename T, uint32_t N> inline void
+prepare_container_load(xvector<T, N> &t, uint32_t n)
+{
+  t.resize(n);
+}
+
+template<typename T, uint32_t N> inline T &
+load_container_element(xvector<T, N> &t, uint32_t i)
+{
+  return t[static_cast<typename xvector<T, N>::size_type>(i)];
+}
+
 template<typename T> struct has_fixed_size_t<xvector<T>> : std::false_type {};
 }
 
@@ -639,6 +675,15 @@ template<typename T> struct pointer : std::unique_ptr<T> {
     return *a <=> *b;
   }
 };
+
+namespace detail {
+template<typename T> inline void
+prepare_container_load(pointer<T> &t, uint32_t n)
+{
+  if (t.size() > n)
+    t.resize(n);
+}
+}
 
 // Note an explicit third template argument (VFixed = false) is
 // required because pointers are used recursively, so we might not
