@@ -139,6 +139,13 @@ template<typename Base> struct xdr_generic_put : Base {
 //! Archive type for unmarshaling from a buffer.  Depending on the
 //! `Base` type, will expect input in either big- or little-endian
 //! order.
+//!
+//! An optional \c shared_buf_ (set via the
+//! \c xdr_generic_get(shared_ptr,...) constructor) enables zero-copy
+//! decoding of \c shared_bytes<N> fields: instead of allocating and
+//! memcpying the payload, the decoded value becomes a refcounted view
+//! into \c shared_buf_. Decoding through a \c shared_buf_-less archive
+//! is unchanged.
 template<typename Base> struct xdr_generic_get : Base {
   using Base::get32;
   using Base::get64;
@@ -146,6 +153,9 @@ template<typename Base> struct xdr_generic_get : Base {
 
   const std::uint32_t *p_;
   const std::uint32_t *const e_;
+  //! When non-null, decoding \c shared_bytes<N> opaque<> fields aliases
+  //! into this buffer rather than allocating a fresh one.
+  std::shared_ptr<std::uint8_t[]> shared_buf_{};
 
   // Set the buffer to marshal from.  Both \c start and \c end must be
   // 4-byte aligned.
@@ -162,6 +172,22 @@ template<typename Base> struct xdr_generic_get : Base {
   }
   xdr_generic_get(const msg_ptr &m)
     : xdr_generic_get(m->data(), m->end()) {}
+
+  //! Construct a decoder that aliases \c buf[start..end) and emits
+  //! zero-copy views into \c buf for \c shared_bytes<N> fields. The
+  //! caller is responsible for ensuring \c start and \c end are
+  //! 4-byte aligned within \c buf.
+  xdr_generic_get(std::shared_ptr<std::uint8_t[]> buf,
+                  std::size_t start, std::size_t end)
+    : p_(reinterpret_cast<const std::uint32_t *>(buf.get() + start)),
+      e_(reinterpret_cast<const std::uint32_t *>(buf.get() + end)),
+      shared_buf_(std::move(buf)) {
+    assert(!(start & 3));
+    if (end & 3)
+      throw xdr_bad_message_size("xdr_generic_get: message size not"
+                                 " multiple of 4");
+    assert(p_ <= e_);
+  }
 
   void check(std::size_t n) const {
     if (n > std::size_t(reinterpret_cast<const char *>(e_)
@@ -188,6 +214,36 @@ template<typename Base> struct xdr_generic_get : Base {
       check(4);
       std::uint32_t size = get32(p_);
       check(size);
+      // Zero-copy fast path: if the decoder is bound to a shared input
+      // buffer and the destination is a shared_bytes<N>, emit a view
+      // that aliases the input buffer rather than allocating and copying.
+      if constexpr (is_shared_bytes_v<T>) {
+        if (shared_buf_) {
+          T::check_size(size);
+          auto const *base = shared_buf_.get();
+          auto const *byte_p = reinterpret_cast<const std::uint8_t *>(p_);
+          auto offset =
+            static_cast<std::uint32_t>(byte_p - base);
+          // Validate the data + padding region is within the message
+          // bounds before we hand out a view referencing it. \c check
+          // already covered the data bytes; account for the 4-byte
+          // padding here.
+          std::size_t padded =
+            (static_cast<std::size_t>(size) + std::size_t(3)) &
+            ~std::size_t(3);
+          check(padded);
+          // Verify trailing padding is zero, matching get_bytes' RFC
+          // 4506 conformance.
+          for (std::size_t i = size; i < padded; ++i) {
+            if (byte_p[i] != 0)
+              throw xdr_should_be_zero(
+                "nonzero padding in shared-buffer XDR decode");
+          }
+          t = T::share(shared_buf_, offset, size);
+          p_ = reinterpret_cast<const std::uint32_t *>(byte_p + padded);
+          return;
+        }
+      }
       t.resize(size);
     }
     else
@@ -330,6 +386,28 @@ xdr_from_opaque(const Bytes &m, Args &...args)
   xdr_get g(m.data(), m.data()+m.size());
   xdr_argpack_archive(g, args...);
   g.done();
+}
+
+//! Decode \c args from the wire bytes \c buf[start..end), using a
+//! shared-buffer-aware archive: any \c shared_bytes<N> fields in the
+//! decoded values will alias into \c buf via refcount-bumping
+//! \c shared_bytes::share rather than allocating fresh copies. The
+//! buffer must be 4-byte aligned at both endpoints.
+template<typename...Args> void
+xdr_from_opaque_shared(std::shared_ptr<std::uint8_t[]> buf,
+                       std::size_t start, std::size_t end, Args &...args)
+{
+  xdr_get g(std::move(buf), start, end);
+  xdr_argpack_archive(g, args...);
+  g.done();
+}
+
+//! Convenience overload that decodes the whole of \c buf[0..size).
+template<typename...Args> void
+xdr_from_opaque_shared(std::shared_ptr<std::uint8_t[]> buf, std::size_t size,
+                       Args &...args)
+{
+  xdr_from_opaque_shared(std::move(buf), 0, size, args...);
 }
 
 }

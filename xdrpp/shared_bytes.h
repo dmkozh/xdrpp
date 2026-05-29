@@ -39,6 +39,7 @@
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 
 namespace xdr {
 
@@ -158,19 +159,6 @@ public:
   shared_bytes(std::vector<std::uint8_t> &&v)
   {
     assign(v.begin(), v.end());
-  }
-
-  //! Construct from a borrowed byte range. Performs a copy.
-  shared_bytes(const_pointer data, size_type n)
-  {
-    if (n == 0)
-      return;
-    check_size(n);
-    auto cap = detail::shared_bytes_round_capacity(n);
-    mBuf = detail::shared_bytes_alloc(cap);
-    std::memcpy(mBuf.get(), data, n);
-    mSize = static_cast<std::uint32_t>(n);
-    mCapacity = static_cast<std::uint32_t>(cap);
   }
 
   //! Construct a zero-copy view of \c buf[start..start+len). The bytes are
@@ -395,10 +383,109 @@ public:
     mSize = static_cast<std::uint32_t>(needed);
   }
 
+  //! \c emplace_back is an alias for \c push_back since \c value_type is
+  //! a scalar. Returns a reference to the inserted element.
+  template<typename... Args>
+  reference emplace_back(Args &&...args)
+  {
+    push_back(value_type(std::forward<Args>(args)...));
+    return mBuf.get()[mStart + mSize - 1];
+  }
+
   void pop_back() noexcept
   {
     assert(mSize > 0);
     --mSize;
+  }
+
+  //! Insert \c [first, last) at position \c pos. Returns an iterator to
+  //! the first inserted byte (or \c pos if the range is empty).
+  template<typename It>
+  iterator insert(const_iterator pos, It first, It last)
+  {
+    auto offset =
+      pos ? static_cast<size_type>(pos - (mBuf.get() + mStart)) : size_type{0};
+    assert(offset <= mSize);
+    size_type n;
+    if constexpr (std::is_convertible_v<
+                    typename std::iterator_traits<It>::iterator_category,
+                    std::random_access_iterator_tag>) {
+      n = static_cast<size_type>(std::distance(first, last));
+    } else {
+      // Fall back to single-element appends, which handle non-random-access
+      // iterators correctly even if less efficiently.
+      shared_bytes tail;
+      tail.assign(first, last);
+      return insert(pos, tail.begin(), tail.end());
+    }
+    if (n == 0)
+      return mBuf ? mBuf.get() + mStart + offset : nullptr;
+    auto needed = static_cast<size_type>(mSize) + n;
+    check_size(needed);
+    // Always reallocate when inserting in the middle: it keeps the
+    // implementation simple, and stellar-core's insert call sites are
+    // either at the beginning of an empty buffer or at the end.
+    if (!mBuf || mBuf.use_count() != 1 || needed > mCapacity || offset != mSize) {
+      auto cap = detail::shared_bytes_round_capacity(needed);
+      auto buf = detail::shared_bytes_alloc(cap);
+      if (mBuf) {
+        if (offset != 0)
+          std::memcpy(buf.get(), mBuf.get() + mStart, offset);
+        if (mSize > offset)
+          std::memcpy(buf.get() + offset + n, mBuf.get() + mStart + offset,
+                      mSize - offset);
+      }
+      auto *dst = buf.get() + offset;
+      for (size_type i = 0; i < n; ++i, ++first)
+        dst[i] = static_cast<std::uint8_t>(*first);
+      mBuf = std::move(buf);
+      mStart = 0;
+      mCapacity = static_cast<std::uint32_t>(cap);
+    } else {
+      auto *dst = mBuf.get() + mStart + mSize;
+      for (size_type i = 0; i < n; ++i, ++first)
+        dst[i] = static_cast<std::uint8_t>(*first);
+    }
+    mSize = static_cast<std::uint32_t>(needed);
+    return mBuf.get() + mStart + offset;
+  }
+
+  //! Insert \c count copies of \c v at position \c pos.
+  iterator insert(const_iterator pos, size_type count, value_type v)
+  {
+    auto offset =
+      pos ? static_cast<size_type>(pos - (mBuf.get() + mStart)) : size_type{0};
+    assert(offset <= mSize);
+    if (count == 0)
+      return mBuf ? mBuf.get() + mStart + offset : nullptr;
+    auto needed = static_cast<size_type>(mSize) + count;
+    check_size(needed);
+    if (!mBuf || mBuf.use_count() != 1 || needed > mCapacity ||
+        offset != mSize) {
+      auto cap = detail::shared_bytes_round_capacity(needed);
+      auto buf = detail::shared_bytes_alloc(cap);
+      if (mBuf) {
+        if (offset != 0)
+          std::memcpy(buf.get(), mBuf.get() + mStart, offset);
+        if (mSize > offset)
+          std::memcpy(buf.get() + offset + count,
+                      mBuf.get() + mStart + offset, mSize - offset);
+      }
+      std::memset(buf.get() + offset, v, count);
+      mBuf = std::move(buf);
+      mStart = 0;
+      mCapacity = static_cast<std::uint32_t>(cap);
+    } else {
+      std::memset(mBuf.get() + mStart + mSize, v, count);
+    }
+    mSize = static_cast<std::uint32_t>(needed);
+    return mBuf.get() + mStart + offset;
+  }
+
+  //! Insert a single byte at \c pos.
+  iterator insert(const_iterator pos, value_type v)
+  {
+    return insert(pos, size_type{1}, v);
   }
 
   void swap(shared_bytes &other) noexcept
@@ -492,6 +579,15 @@ swap(shared_bytes<MAX> &a, shared_bytes<MAX> &b) noexcept
 {
   a.swap(b);
 }
+
+//! Type trait for detecting whether \c T is some instantiation of
+//! \c shared_bytes<N>. Used by the shared-buffer decoder to gate the
+//! zero-copy fast path.
+template<typename T> struct is_shared_bytes : std::false_type {};
+template<std::uint32_t N>
+struct is_shared_bytes<shared_bytes<N>> : std::true_type {};
+template<typename T>
+inline constexpr bool is_shared_bytes_v = is_shared_bytes<T>::value;
 
 //! \cond
 template<std::uint32_t MAX>
