@@ -18,7 +18,6 @@
 #include <limits>
 
 #include <xdrpp/endian.h>
-#include <xdrpp/shared_bytes.h>
 
 //! Most of the xdrpp library is encapsulated in the xdr namespace.
 namespace xdr {
@@ -81,6 +80,15 @@ struct xdr_invariant_failed : xdr_runtime_error {
 struct xdr_wrong_union : std::logic_error {
   using std::logic_error::logic_error;
 };
+
+} // namespace xdr
+
+// Pull in \c shared_bytes after the xdrpp exception hierarchy is declared so
+// the container can throw \c xdr::xdr_overflow on a size-limit violation,
+// matching the behaviour of the \c xvector / \c xstring types.
+#include <xdrpp/shared_bytes.h>
+
+namespace xdr {
 
 
 ////////////////////////////////////////////////////////////////

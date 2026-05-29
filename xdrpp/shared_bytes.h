@@ -101,7 +101,7 @@ public:
   static void check_size(size_type n)
   {
     if (n > max_size())
-      throw std::length_error("shared_bytes overflow");
+      throw xdr_overflow("shared_bytes overflow");
   }
 
   shared_bytes() noexcept { construct_inline_empty(); }
