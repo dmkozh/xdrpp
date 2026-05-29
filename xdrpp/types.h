@@ -18,6 +18,7 @@
 #include <limits>
 
 #include <xdrpp/endian.h>
+#include <xdrpp/shared_bytes.h>
 
 //! Most of the xdrpp library is encapsulated in the xdr namespace.
 namespace xdr {
@@ -530,17 +531,10 @@ template<typename T> struct has_fixed_size_t<xvector<T>> : std::false_type {};
 template<typename T, uint32_t N> struct xdr_traits<xvector<T,N>>
   : detail::xdr_container_base<xvector<T,N>, true> {};
 
-//! Variable-length opaque data is just a vector of std::uint8_t.
-template<uint32_t N = XDR_MAX_LEN> using opaque_vec = xvector<std::uint8_t, N>;
-template<uint32_t N>
-struct xdr_traits<xvector<std::uint8_t, N>> : xdr_traits_base {
-  static Constexpr const bool is_bytes = true;
-  static Constexpr const bool has_fixed_size = false;;
-  static Constexpr std::size_t serial_size(const opaque_vec<N> &a) {
-    return (std::size_t(a.size()) + std::size_t(7)) & ~std::size_t(3);
-  }
-  static Constexpr const bool variable_nelem = true;
-};
+//! Variable-length opaque data uses a reference-counted, copy-on-write byte
+//! container so that decoded XDR structures carrying large opaque<> fields
+//! can be cloned and (in the future) decoded zero-copy. See \c shared_bytes.h.
+template<uint32_t N = XDR_MAX_LEN> using opaque_vec = shared_bytes<N>;
 
 
 //! A string with a maximum length (returned by xstring::max_size()).

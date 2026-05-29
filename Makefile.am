@@ -43,7 +43,7 @@ pkginclude_HEADERS = xdrpp/types.h xdrpp/cereal.h xdrpp/clear.h		\
 	xdrpp/printer.h xdrpp/rpc_msg.hh xdrpp/message.h		\
 	xdrpp/msgsock.h xdrpp/arpc.h xdrpp/pollset.h xdrpp/server.h	\
 	xdrpp/socket.h xdrpp/srpc.h xdrpp/rpcbind.h xdrpp/autocheck.h	\
-	xdrpp/endian.h xdrpp/build_endian.h
+	xdrpp/endian.h xdrpp/build_endian.h xdrpp/shared_bytes.h
 
 pkgconfigdir = $(libdir)/pkgconfig
 pkgconfig_DATA = xdrpp.pc

@@ -317,6 +317,7 @@ namespace detail {
 void bytes_to_void(const std::vector<uint8_t> &);
 void bytes_to_void(const std::vector<char> &);
 void bytes_to_void(const xdr::message_t &);
+template<uint32_t N> void bytes_to_void(const xdr::shared_bytes<N> &);
 }
 
 //! The reverse of xdr::xdr_to_opaque.  For convenience, accepts the
