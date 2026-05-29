@@ -353,6 +353,28 @@ xdr_to_opaque(const Args &...args)
   return m;
 }
 
+//! Marshal directly into a \c std::vector<std::uint8_t>, reusing its
+//! existing capacity. Single pass over the destination buffer with no
+//! intermediate \c opaque_vec / \c shared_bytes copy — used by FFI
+//! bridges that hand the bytes to non-xdrpp consumers.
+template<typename...Args> inline void
+xdr_to_vector(std::vector<std::uint8_t> &v, const Args &...args)
+{
+  auto const size = xdr_argpack_archive_size(args...);
+  v.resize(size);
+  xdr_put p(v.data(), v.data() + size);
+  xdr_argpack_archive(p, args...);
+  assert(p.p_ == p.e_);
+}
+
+template<typename...Args> inline std::vector<std::uint8_t>
+xdr_to_vector(const Args &...args)
+{
+  std::vector<std::uint8_t> v;
+  xdr_to_vector(v, args...);
+  return v;
+}
+
 
 //! This does the reverse of xdr::xdr_to_msg, unmarshalling one or
 //! more types from a message.  Note that it throws an exception if
